@@ -1,0 +1,642 @@
+{
+  "name": "AI Gmail Email Organizer",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyX",
+              "value": 5,
+              "unit": "minutes"
+            }
+          ]
+        },
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ],
+          "q": "-label:AI/Reviewed -from:me"
+        }
+      },
+      "id": "75ea4abd-c531-4989-9934-4bdfe8b8c09a",
+      "name": "📬 Watch Gmail Inbox",
+      "type": "n8n-nodes-base.gmailTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -720,
+        208
+      ],
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Claude's response and merge with original Gmail data\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const apiResponse = item.json;\n  let parsed;\n\n  try {\n    // Extract Claude's text response\n    const rawText = apiResponse.content[0].text;\n    // Strip any accidental markdown code fences\n    const cleaned = rawText.replace(/```json|```/g, '').trim();\n    parsed = JSON.parse(cleaned);\n  } catch (e) {\n    // Graceful fallback if Claude returns malformed JSON\n    parsed = {\n      category: 'FYI',\n      priority: 'low',\n      summary: 'Could not classify (parse error)',\n      suggested_action: 'archive',\n      draft_reply: '',\n      confidence: 'low'\n    };\n  }\n\n  // Get the original email data from the Gmail trigger\n  const originalEmail = $('📬 Watch Gmail Inbox').first().json;\n\n  // Extract sender email cleanly (handles \"Name <email@domain.com>\" format)\n  const fromRaw = originalEmail.From || originalEmail.from || '';\n  const fromMatch = fromRaw.match(/<(.+?)>/);\n  const fromEmail = fromMatch ? fromMatch[1] : fromRaw.trim();\n\n  results.push({\n    json: {\n      // Original email fields\n      emailId: originalEmail.id,\n      threadId: originalEmail.threadId,\n      subject: originalEmail.Subject || originalEmail.subject,\n      from: fromEmail,\n      fromRaw: fromRaw,\n      receivedDate: originalEmail.Date || originalEmail.date,\n      snippet: originalEmail.snippet,\n      // Claude's classification\n      category: parsed.category,\n      priority: parsed.priority,\n      summary: parsed.summary,\n      suggested_action: parsed.suggested_action,\n      draft_reply: parsed.draft_reply,\n      confidence: parsed.confidence\n    }\n  });\n}\n\nreturn results;"
+      },
+      "id": "581302f2-ee92-4192-8e81-dd93a630e1c9",
+      "name": "🔧 Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -240,
+        208
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Log every processed email for audit/debugging\nconst data = $input.first().json;\n\nconsole.log(`[AI Organizer] ${new Date().toISOString()}`);\nconsole.log(`  From:     ${data.from}`);\nconsole.log(`  Subject:  ${data.subject}`);\nconsole.log(`  Category: ${data.category} (${data.confidence} confidence)`);\nconsole.log(`  Priority: ${data.priority}`);\nconsole.log(`  Summary:  ${data.summary}`);\nconsole.log(`  Action:   ${data.suggested_action}`);\n\nreturn $input.all();"
+      },
+      "id": "85716246-4cfd-465d-b533-c2652bab4b1f",
+      "name": "📋 Log Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-urgent",
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "Urgent",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Urgent"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-needsreply",
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "NeedsReply",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "NeedsReply"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-newsletter",
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "Newsletter",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Newsletter"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-invoice",
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "Invoice",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Invoice"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "id": "route-spam",
+                    "leftValue": "={{ $json.category }}",
+                    "rightValue": "Spam",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Spam"
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "FYI"
+        }
+      },
+      "id": "41782f8a-c370-4d90-bd05-8044b67e5fe2",
+      "name": "🔀 Route by Category",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "STARRED",
+          "Label_391513853481320743"
+        ]
+      },
+      "id": "623b0f39-8c35-498e-8a78-c9059d30b8f7",
+      "name": "🚨 Star Urgent Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        80
+      ],
+      "webhookId": "16844cd3-2bfd-4f9e-95e3-b46f9cf3ec2d",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "subject": "=Re: {{ $json.subject }}",
+        "message": "={{ $json.draft_reply }}",
+        "options": {
+          "threadId": "={{ $json.threadId }}",
+          "sendTo": "={{ $json.from }}"
+        }
+      },
+      "id": "10be5f22-23f1-4ac3-b2ea-a5643ce8dd93",
+      "name": "✏️ Create Draft Reply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        224
+      ],
+      "webhookId": "f3539fb5-0e8f-412b-b587-b4353b368484",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('🔧 Parse AI Response').item.json.emailId }}",
+        "labelIds": [
+          "STARRED"
+        ]
+      },
+      "id": "fafedcc8-b641-47f7-80e4-c44260572d50",
+      "name": "🚩 Star NeedsReply",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        480,
+        224
+      ],
+      "webhookId": "cb6a9b67-5e1e-4156-899a-6795c7345990",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "SPAM"
+        ]
+      },
+      "id": "ad1021d4-8db3-4959-b57b-1082a37987c8",
+      "name": "🗑️ Mark as Spam",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        656
+      ],
+      "webhookId": "ac6388c4-f77f-4b2a-9984-3eca2c6665a7",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YungOzlZ5yliVDxd",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "removeLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "INBOX"
+        ]
+      },
+      "id": "3c97059a-f8d5-4dfc-9db9-25ba2441bcca",
+      "name": "📋 Archive FYI",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        800
+      ],
+      "webhookId": "39f593e8-a345-4a5f-8a0e-a6397bfd54cf",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "eb10f0ab-d587-4236-aa6e-e5860473889f",
+      "name": "🔗 Merge Branches",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        720,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.id }}",
+        "labelIds": [
+          "Label_5240734997634524582"
+        ]
+      },
+      "id": "5d52bd6c-8fb6-465e-8eab-23a3d77ea667",
+      "name": "✅ Tag as AI/Reviewed",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        960,
+        400
+      ],
+      "webhookId": "43ea60a6-da17-499f-9440-bdbc6d636b47",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "claude-haiku-4-5-20251001",
+          "mode": "list",
+          "cachedResultName": "claude-haiku-4-5-20251001"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=You are an intelligent email classifier. Analyze this email and return ONLY a valid JSON object — no markdown, no explanation, no backticks.\n\nCategories to choose from:\n- Newsletter: Marketing emails, digests, announcements you subscribed to\n- NeedsReply: Emails that directly ask you a question or require a response from you specifically\n- Invoice: Bills, receipts, payment confirmations, financial documents\n- FYI: Informational emails that need no action (confirmations, notifications, updates)\n- Urgent: Time-sensitive emails needing immediate attention (deadlines, emergencies)\n- Spam: Unsolicited or suspicious emails\n\nReturn this exact JSON structure:\n{\n  \"category\": \"one of the categories above\",\n  \"priority\": \"high|medium|low\",\n  \"summary\": \"One sentence max describing what this email is about\",\n  \"suggested_action\": \"archive|reply|flag|move_to_invoices|unsubscribe|delete\",\n  \"draft_reply\": \"If category is NeedsReply, write a professional but concise draft reply. Otherwise leave this as an empty string.\",\n  \"confidence\": \"high|medium|low\"\n}\n\n--- EMAIL ---\nFrom: {{ $json.From || $json.from }}\nSubject: {{ $json.Subject || $json.subject }}\nBody: {{ ($json.snippet || $json.text || '').toString().substring(0, 2000) }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.anthropic",
+      "typeVersion": 1,
+      "position": [
+        -512,
+        208
+      ],
+      "id": "76e77a0e-1787-4135-975a-6b6266767310",
+      "name": "Message a model",
+      "credentials": {
+        "anthropicApi": {
+          "id": "<ANTHROPIC_API_KEY_HERE>",
+          "name": "Anthropic account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "Label_8440789846259927802"
+        ]
+      },
+      "id": "f4db8512-ee67-4b0f-84aa-9a6bdd685e2b",
+      "name": "🧾 Add Label: Invoice",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        512
+      ],
+      "webhookId": "6dce38d8-d482-4174-a452-ea6df76a2946",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "<OAUTH2_ID_HERE>",
+          "name": "Gmail account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "removeLabels",
+        "messageId": "={{ $json.emailId }}",
+        "labelIds": [
+          "INBOX"
+        ]
+      },
+      "id": "c7c7c28b-9cf5-4efa-b862-7afc9354b6ca",
+      "name": "📰 Archive: Newsletter",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        368
+      ],
+      "webhookId": "f9f9bd7b-6be7-483c-afe4-6b1a912b8a53",
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "YungOzlZ5yliVDxd",
+          "name": "Gmail account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "📬 Watch Gmail Inbox": {
+      "main": [
+        [
+          {
+            "node": "Message a model",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔧 Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "📋 Log Action",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "🔀 Route by Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Route by Category": {
+      "main": [
+        [
+          {
+            "node": "🚨 Star Urgent Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "✏️ Create Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "📰 Archive: Newsletter",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🧾 Add Label: Invoice",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "🗑️ Mark as Spam",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "📋 Archive FYI",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✏️ Create Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "🚩 Star NeedsReply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚨 Star Urgent Email": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🚩 Star NeedsReply": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🗑️ Mark as Spam": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Archive FYI": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔗 Merge Branches": {
+      "main": [
+        [
+          {
+            "node": "✅ Tag as AI/Reviewed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Message a model": {
+      "main": [
+        [
+          {
+            "node": "🔧 Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🧾 Add Label: Invoice": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📰 Archive: Newsletter": {
+      "main": [
+        [
+          {
+            "node": "🔗 Merge Branches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "51b98747-ab8f-4bb0-93d0-b710ef76569e",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "1102c06b5d73add7494999107a4664dba140718b435834b93a65c0a5cd74d210"
+  },
+  "id": "FljpMHtScubY7ADd",
+  "tags": [
+    {
+      "updatedAt": "2026-05-04T21:32:01.367Z",
+      "createdAt": "2026-05-04T21:32:01.367Z",
+      "id": "Ox3I6hauBHPyFSy9",
+      "name": "email"
+    },
+    {
+      "updatedAt": "2026-05-04T21:32:01.395Z",
+      "createdAt": "2026-05-04T21:32:01.395Z",
+      "id": "ozyhNrspBAHHHFfv",
+      "name": "ai"
+    }
+  ]
+}
