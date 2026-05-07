@@ -1,0 +1,14 @@
+# Cursor rules for sts-n8n-workflows
+
+This repo's canonical agent instructions live in `AGENT.md`. Read it first.
+
+Quick summary for Cursor:
+
+- This repo holds reusable n8n workflow exports in `workflows/*.json`.
+- Detailed authoring rules are in `skills/n8n-workflow.md`. Read that file before editing or creating any workflow JSON.
+- Detailed design rules (triggers, idempotency, error handling) are in `skills/automation-design.md`.
+- **Never** write real credential IDs, API keys, OAuth tokens, or PII into committed workflow JSON. Replace credential IDs with placeholders like `<OAUTH2_ID_HERE>`, `<ANTHROPIC_API_KEY_HERE>`, or `REPLACE_WITH_*_CREDENTIAL_ID`.
+- Workflow node names use a leading emoji that matches the action category (`📬` trigger, `🤖` AI, `🔀` route, `✅` tag, `📋` log, etc.). See `AGENT.md` § *Naming convention*.
+- Validate any JSON you write with `python -m json.tool` or `jq .` before saving.
+
+If a rule changes, update `AGENT.md` and the affected skill in the same PR. Do not put rule content in this file — keep it as a pointer.

@@ -1,0 +1,39 @@
+---
+description: Conventions for the sts-n8n-workflows repo (n8n workflow JSON library)
+globs:
+  - "**/*"
+alwaysApply: true
+---
+
+# sts-n8n-workflows
+
+This repo holds reusable [n8n](https://n8n.io) workflow exports as JSON files in `workflows/`.
+
+## Read first
+
+- `AGENT.md` — canonical conventions (golden rules, naming, JSON shape).
+- `skills/n8n-workflow.md` — authoring/editing/reviewing n8n workflow JSON.
+- `skills/automation-design.md` — automation design patterns (triggers, idempotency, error handling, observability).
+
+`AGENT.md` is the source of truth. If anything in this MDC file conflicts with `AGENT.md`, follow `AGENT.md`.
+
+## Hard rules (do not break)
+
+1. **No real secrets in JSON.** All `credentials.<type>.id` values must be placeholders (`<OAUTH2_ID_HERE>`, `<ANTHROPIC_API_KEY_HERE>`, `REPLACE_WITH_*_CREDENTIAL_ID`).
+2. **No PII in JSON.** No real email addresses, names, customer data.
+3. **One workflow per file**, in `workflows/`, named `kebab-case.json`.
+4. **Idempotency required** for any workflow that processes inbound items — tag processed items and filter them at the trigger.
+5. **AI nodes return strict JSON** that's parsed defensively in a Code node with a try/catch fallback.
+6. **Every workflow has a `📋 Log Action` Code node.**
+
+## Naming
+
+Node names use a leading emoji matching the action: `📬` trigger, `🔍` filter, `🔧` transform/code, `🤖` AI/LLM, `🔀` route, `🔗` merge, `✅` tag, `🧾` label, `✏️` draft/output, `📋` log, `🚨/🗑️` destructive. Full table in `AGENT.md`.
+
+## Validation
+
+Before saving any JSON: `python -m json.tool workflows/<file>.json` or `jq . workflows/<file>.json`.
+
+## Out of scope
+
+This repo has no build step, no app code, no CI. Don't add `package.json`, lockfiles, or pipelines without an explicit request.
