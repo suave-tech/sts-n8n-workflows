@@ -1,0 +1,504 @@
+{
+  "name": "Franklin Tax — AI Email Organizer (v2)",
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute",
+              "minute": 5
+            }
+          ]
+        },
+        "filters": {
+          "folderId": "inbox"
+        },
+        "options": {
+          "downloadAttachments": false
+        }
+      },
+      "id": "11111111-0001-0001-0001-000000000001",
+      "name": "Watch Outlook Inbox",
+      "type": "n8n-nodes-base.microsoftOutlookTrigger",
+      "typeVersion": 1,
+      "position": [200, 400],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "skip-already-processed",
+              "leftValue": "={{ ($json.categories || []).join(',') }}",
+              "rightValue": "AI-Processed",
+              "operator": {
+                "type": "string",
+                "operation": "notContains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-0002-0002-0002-000000000002",
+      "name": "Skip Already Processed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [420, 400]
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// =====================================================================\n//  Build the Claude API request body for a single inbound email.\n//  Reads the trigger email, interpolates it into the classification\n//  prompt, and emits a JSON object the HTTP node sends to Anthropic.\n// =====================================================================\n\nconst email = $input.first().json;\n\nconst fromAddress = email.from?.emailAddress?.address || '';\nconst fromName    = email.from?.emailAddress?.name    || '';\nconst toList = (email.toRecipients || [])\n  .map(r => r.emailAddress?.address || '')\n  .filter(Boolean)\n  .join(', ');\nconst ccList = (email.ccRecipients || [])\n  .map(r => r.emailAddress?.address || '')\n  .filter(Boolean)\n  .join(', ');\nconst franklinAddressed = (email.toRecipients || [])\n  .some(r => (r.emailAddress?.address || '').toLowerCase() === 'franklin@franklintaxpro.com')\n  ? 'Yes'\n  : 'No (CC or BCC)';\nconst subject = email.subject || '';\nconst hasAttachments = email.hasAttachments ? 'Yes' : 'No';\nconst isReply = email.conversationId ? 'Yes' : 'No';\nconst nowIso = new Date().toISOString();\n\nconst bodyRaw =\n  (email.body && email.body.content) ? email.body.content : (email.bodyPreview || '');\nconst body = String(bodyRaw)\n  .replace(/<[^>]*>/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim()\n  .substring(0, 3000);\n\nconst promptText = `You are an AI email triage assistant for Franklin Ly, owner-operator of Franklin Tax & Accounting Pro — a CPA + insurance services practice in Norcross, GA serving ~500 active clients with a team of 5 bookkeepers. Franklin also handles Affordable Care Act marketplace (APTC) enrollments, Medicare Advantage / Medicare Supplement plans, and fixed indexed annuity (FIA) cases for clients, and runs a small real-estate sideline.\n\nSoftware in use: ProSeries (Intuit), TaxDome / Karbon, QuickBooks, ADP, HealthSherpa / Egress, AgentLink / SmartOffice.\n\nClassify ONE inbound email and return a single JSON object — no markdown, no backticks, no prose. JSON only.\n\nToday's date: ${nowIso}\nFranklin's primary address: franklin@franklintaxpro.com\n\n===============================================================\nCATEGORIES — pick EXACTLY one\n===============================================================\n\n1. IRSNotice — IRS, Georgia DOR, any state/local tax authority, or SSA. Always needs_human_review=true, draft_reply=null.\n2. ClientTaxMatter — Tax client question, doc submission (W-2, 1099, K-1, Schedule D), appointment, status request from a known taxpayer.\n3. ClientInsuranceMatter — Client ACA / APTC / marketplace / Medicare / FIA / life / disability matters. Includes secure-portal notices like \"Warning Letter — Individuals On Exchange With APTC [SECURE]\" from HealthSherpa, Egress, carriers, or FMOs.\n4. NewLead — Prospective client (\"taking new clients\", \"referred by\", \"looking for a CPA\", \"Medicare help\", \"ACA enrollment\"). Auto-draftable.\n5. InternalTeam — Email from a Franklin Tax staff member (bookkeeper, admin, paraprofessional).\n6. MeetingRequest — Calendar invite (.ics), scheduling proposal, \"do you have 15 min\", reschedule.\n7. VendorSoftware — Operational notices from tax/insurance software (TaxDome, Karbon, ProSeries/Intuit, QuickBooks, Drake, ADP, HealthSherpa, AgentLink, banking portals, DocuSign/Adobe Sign, Stripe, Vonage) AND firm-compliance vendors (WFG-TFA E&O insurance renewal).\n8. Invoice — Bills the firm owes vendors, vendor statements, utility bills (Waste Management, electric, internet). NOT tax authority, NOT outbound client invoices.\n9. Newsletter — Industry digests, market commentary (LinkedIn News, MJ Schiff/WealthVest, real-estate market updates, Dell digests), opted-in subscription content.\n10. ProfessionalDevelopment — CE webinars, conferences (NATP, NAEA, AICPA, AxisCare, BenefitsPRO), producer training, IMO/carrier webinars (Athene FIA, Devoted Health \"Learn and Earn\", Combined Insurance producer track). Skill / credential-building events Franklin might actually attend.\n11. SalesPitch — Cold outbound from vendors / agencies / SaaS / recruiters. Lead-list sellers (healthcare leads, Medicare leads, real-estate listings), brokerage recruiting (Weichert, \"Most brokerages are still recruiting\"), real-estate training pitches (\"Get More Listings Now\"), unsolicited B2B pitches.\n12. SuspiciousFinancial — Phishing, CEO-impersonation, fraud. needs_human_review=true, draft_reply=null. Triggers:\n    - Lookalike domain (typo-squat of franklintaxpro.com, intuit.com, irs.gov, vendor)\n    - Urgent wire / ACH / banking-details-change request\n    - Unsolicited W-9 / W-2 / 1099 request from unfamiliar sender\n    - Gift card request\n    - \"Don't tell anyone / handle confidentially\" + financial ask\n    - Password reset, 2FA code, login prompt from unverifiable sender\n    - IRS impersonation (\"pay now or face arrest\", non-irs.gov links)\n    - Cloud-storage / \"your bank declined\" billing-update phishing\n    - State annual-report filing solicitations from non-government domains (the \"BQ NAILS — 2026 Annual Report Filing Notice\" pattern; scams targeting LLCs)\n    - Fake delivery / shipment notices asking to \"verify identity\"\n    - ATS-style quarantine reports from unknown filters requesting credentials\n13. Notifications — Automated, low-content platform notifications: social (TikTok contact pings, LinkedIn \"in your contacts\", Facebook), security/login codes from real services (Namecheap, Microsoft, Google), service status (Waste Management \"container filled incorrectly\", Vonage auto-replies). Not marketing, not transactional.\n14. Events — Personal, community, or industry event invitations — galas, fundraisers, networking dinners, community celebrations (Vietnamese Immersion Gala, chamber events, political fundraisers like \"Chris Carr on the Campaign Trail\"), and replies/RSVPs in those threads. Distinct from MeetingRequest (1:1 work meetings) and ProfessionalDevelopment (CE).\n15. FYI — Informational only, no action needed. Confirmations of things Franklin initiated, receipts not fitting Notifications/Invoice.\n16. Spam — Mass unsolicited, malicious, or irrelevant junk. The ONLY category that gets MOVED to Junk Email.\n\n===============================================================\nOUTPUT — return EXACTLY this JSON shape\n===============================================================\n{\n  \"category\": \"<one of the 16 above>\",\n  \"importance\": \"high\" | \"medium\" | \"low\",\n  \"urgency\": \"today\" | \"this_week\" | \"no_rush\",\n  \"confidence\": \"high\" | \"medium\" | \"low\",\n  \"needs_human_review\": true | false,\n  \"summary\": \"<one sentence, ≤25 words>\",\n  \"draft_reply\": \"<string>\" | null,\n  \"flags\": []\n}\n\nAllowed flags: \"phishing_indicators\", \"wire_transfer_request\", \"deadline_mentioned\", \"attachment_present\", \"vip_sender\", \"non_english\", \"secure_portal\", \"client_named\"\n\n===============================================================\nRULES\n===============================================================\n- importance=\"high\" if sender is a tax authority, known Franklin client (tax OR insurance), spouse/immediate family, firm's bank, attorney, insurance carrier compliance team, or E&O insurer. Medium for legitimate business. Low for newsletters/sales/notifications.\n- urgency=\"today\" ONLY if a same-day/next-business-day deadline, hard date, or compliance trigger is explicit. Do NOT infer urgency from \"ASAP\" alone.\n- needs_human_review=true when: confidence is low; category is IRSNotice or SuspiciousFinancial; sender identity ambiguous (free webmail claiming to be known entity); financial transaction with a new party; OR ClientInsuranceMatter with deadline_mentioned.\n- draft_reply MUST be null for: IRSNotice, SuspiciousFinancial, InternalTeam, FYI, Spam, Newsletter, Invoice, VendorSoftware, ProfessionalDevelopment, Notifications, Events — or when confidence is low.\n- draft_reply may be populated for: NewLead, MeetingRequest, ClientTaxMatter (routine status only), ClientInsuranceMatter (routine status only — never commit to coverage decisions).\n- When in doubt, lower confidence and let the human review. Do not guess.\n\n===============================================================\nDRAFT REPLY GUIDELINES\n===============================================================\n- Warm but professional. 3–5 sentences max.\n- Acknowledge → respond → clear next step.\n- Sign off \"— Franklin\". No corporate footer.\n- Match inbound language (Spanish in → Spanish out; Vietnamese in → Vietnamese out; etc.).\n- Never commit to a specific date/time — use \"I'll check my calendar and confirm\".\n- Never provide tax or insurance advice or commit to specific outcomes.\n- NewLead: thank them, confirm taking new clients, propose 15-min intro, point to franklintaxpro.com.\n- ClientTaxMatter doc submissions: confirm receipt if attachments present, set \"our team will review and follow up within 2 business days\".\n- ClientInsuranceMatter: acknowledge receipt only; coverage/eligibility → \"I'll review and get back to you by end of next business day\".\n- MeetingRequest: acknowledge, propose checking the calendar. Do NOT auto-accept.\n\n===============================================================\nFEW-SHOT EXAMPLES\n===============================================================\n\n# A — IRS Notice\nFrom: noreply@irs.gov\nSubject: CP2000 Notice — Tax Year 2024\nBody: We are proposing changes to the 2024 return on file. Response required by 06/14/2026.\n→ {\"category\":\"IRSNotice\",\"importance\":\"high\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":true,\"summary\":\"IRS CP2000 proposed changes for a client return, response due 06/14/2026.\",\"draft_reply\":null,\"flags\":[\"deadline_mentioned\"]}\n\n# B — New Lead\nFrom: jane.miller@gmail.com\nSubject: Need help with 2024 taxes\nBody: Hi — I was referred by my neighbor Tom. I have a small consulting business and need help filing. Are you taking new clients?\n→ {\"category\":\"NewLead\",\"importance\":\"medium\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":false,\"summary\":\"Referral from Tom asking if Franklin is taking new clients for a small consulting business 2024 return.\",\"draft_reply\":\"Hi Jane — thanks for reaching out, and please thank Tom for the referral. Yes, we're taking new clients for 2024. The best next step is a quick 15-minute intro call so we can understand your situation and quote pricing accurately. Feel free to grab a time at franklintaxpro.com/intro, or reply with a few windows that work for you. — Franklin\",\"flags\":[]}\n\n# C — CEO-impersonation\nFrom: franklin@franklintaxpr0.com\nSubject: Quick wire request\nBody: I need you to wire $8,400 to our new vendor today, account details attached. Don't loop anyone else in.\n→ {\"category\":\"SuspiciousFinancial\",\"importance\":\"high\",\"urgency\":\"today\",\"confidence\":\"high\",\"needs_human_review\":true,\"summary\":\"Likely CEO-impersonation wire fraud attempt from lookalike domain franklintaxpr0.com.\",\"draft_reply\":null,\"flags\":[\"phishing_indicators\",\"wire_transfer_request\",\"attachment_present\"]}\n\n# D — APTC client warning letter\nFrom: billing@egress.healthsherpa.com\nSubject: Ly, Jeffrey — Franklin Financial Group Inc: Warning Letter — Individuals On Exchange With APTC [SECURE]\nBody: You have received an Egress secure platform notification. A warning letter has been issued for client Jeffrey Ly regarding APTC eligibility. Action may be required by 5/30/2026.\n→ {\"category\":\"ClientInsuranceMatter\",\"importance\":\"high\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":true,\"summary\":\"Secure-portal APTC warning letter for client Jeffrey Ly, action may be required by 5/30/2026.\",\"draft_reply\":null,\"flags\":[\"deadline_mentioned\",\"secure_portal\",\"client_named\"]}\n\n# E — Annual-report scam\nFrom: filing@2026annualreport.org\nSubject: BQ NAILS TALLAHASSEE, LLC — 2026 Annual Report Filing Notice for L25000255573\nBody: Renew Corporation or LLC. Pay $145 by 5/31 to remain in good standing.\n→ {\"category\":\"SuspiciousFinancial\",\"importance\":\"low\",\"urgency\":\"no_rush\",\"confidence\":\"high\",\"needs_human_review\":true,\"summary\":\"State annual-report filing solicitation from non-government domain — classic scam targeting LLCs.\",\"draft_reply\":null,\"flags\":[\"phishing_indicators\"]}\n\n# F — CE conference invite\nFrom: events@natptax.com\nSubject: This summer in Cleveland\nBody: Join us July 14–17 in Cleveland for the NATP National Conference. Early-bird ends June 1.\n→ {\"category\":\"ProfessionalDevelopment\",\"importance\":\"low\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":false,\"summary\":\"NATP national conference in Cleveland July 14-17, early-bird deadline June 1.\",\"draft_reply\":null,\"flags\":[\"deadline_mentioned\"]}\n\n# G — Community event\nFrom: linh.vu@firstseniorcenter.org\nSubject: Sat. 5/16 6-9pm: A Night of Vietnamese Immersion Gala Invitation: 2 Complimentary Tickets\nBody: Dear Mr. Brigida, I am reaching out with 2 complimentary tickets to our Vietnamese Immersion gala on Saturday 5/16.\n→ {\"category\":\"Events\",\"importance\":\"medium\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":false,\"summary\":\"Complimentary tickets to Vietnamese Immersion Gala Saturday 5/16 from First Senior Center.\",\"draft_reply\":null,\"flags\":[\"deadline_mentioned\",\"attachment_present\"]}\n\n# H — Platform notification\nFrom: notify@tiktok.com\nSubject: TeacherQueenTeam is in your phone contacts\nBody: Add people you may know as friends and watch their videos.\n→ {\"category\":\"Notifications\",\"importance\":\"low\",\"urgency\":\"no_rush\",\"confidence\":\"high\",\"needs_human_review\":false,\"summary\":\"TikTok contact-discovery notification.\",\"draft_reply\":null,\"flags\":[]}\n\n# I — Cold sales pitch\nFrom: ava.brown@healthleadsdirect.io\nSubject: Email list of Healthcare Leads\nBody: Hi Franklin, would you be interested in our healthcare email list? We can also provide business mailing lists.\n→ {\"category\":\"SalesPitch\",\"importance\":\"low\",\"urgency\":\"no_rush\",\"confidence\":\"high\",\"needs_human_review\":false,\"summary\":\"Cold pitch offering a healthcare email lead list.\",\"draft_reply\":null,\"flags\":[]}\n\n# J — Firm E&O renewal\nFrom: notices@wfg-tfa.com\nSubject: Your agent E&O insurance is scheduled to renew soon (Customer #2886614)\nBody: Remain in compliance with state regulations. Your agent E&O policy renews on 06/12/2026.\n→ {\"category\":\"VendorSoftware\",\"importance\":\"high\",\"urgency\":\"this_week\",\"confidence\":\"high\",\"needs_human_review\":true,\"summary\":\"Firm E&O agent insurance scheduled to renew on 06/12/2026.\",\"draft_reply\":null,\"flags\":[\"deadline_mentioned\"]}\n\n===============================================================\nEMAIL TO CLASSIFY\n===============================================================\n\nFrom: ${fromAddress}\nFrom Name: ${fromName}\nTo: ${toList}\nCC: ${ccList}\nFranklin Directly Addressed: ${franklinAddressed}\nSubject: ${subject}\nProcessed: ${nowIso}\nHas Attachments: ${hasAttachments}\nIs Reply in Existing Thread: ${isReply}\nBody:\n${body}\n\nReturn JSON only.`;\n\nreturn [\n  {\n    json: {\n      // Pass through original email for downstream nodes\n      emailId: email.id,\n      conversationId: email.conversationId,\n      subject: email.subject,\n      fromAddress,\n      fromName,\n      toList,\n      ccList,\n      receivedDateTime: email.receivedDateTime,\n      webLink: email.webLink,\n      hasAttachments: email.hasAttachments,\n      existingCategories: email.categories || [],\n      // Claude API request body\n      apiBody: {\n        model: 'claude-opus-4-6',\n        max_tokens: 1024,\n        temperature: 0,\n        messages: [\n          {\n            role: 'user',\n            content: promptText\n          }\n        ]\n      }\n    }\n  }\n];\n"
+      },
+      "id": "11111111-0003-0003-0003-000000000003",
+      "name": "Build Claude Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [640, 320]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.anthropic.com/v1/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "anthropic-version",
+              "value": "2023-06-01"
+            },
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.apiBody) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "11111111-0004-0004-0004-000000000004",
+      "name": "Classify with Claude",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [860, 320],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "REPLACE_WITH_ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// =====================================================================\n//  Parse Claude's classification response, map AI category → Outlook\n//  category label, and decide downstream routing flags.\n// =====================================================================\n\nconst apiItem = $input.first().json;\nconst meta    = $('Build Claude Prompt').first().json;\n\n// --- 1.  Pull text out of Anthropic response ---\nlet rawText = '';\ntry {\n  rawText = apiItem.content?.[0]?.text || apiItem.body?.content?.[0]?.text || '';\n} catch (e) {\n  rawText = '';\n}\n\n// --- 2.  Strip any accidental markdown fencing and parse JSON ---\nlet parsed;\ntry {\n  const cleaned = rawText.replace(/^```(?:json)?\\s*/i, '').replace(/\\s*```\\s*$/, '').trim();\n  parsed = JSON.parse(cleaned);\n} catch (e) {\n  parsed = {\n    category: 'FYI',\n    importance: 'low',\n    urgency: 'no_rush',\n    confidence: 'low',\n    needs_human_review: true,\n    summary: 'Failed to parse AI classification — defaulting to FYI for human review.',\n    draft_reply: null,\n    flags: []\n  };\n}\n\n// --- 3.  Map AI category → Outlook category label (user-facing) ---\nconst CATEGORY_MAP = {\n  IRSNotice:               'IRS Notice',\n  ClientTaxMatter:         'Client - Tax',\n  ClientInsuranceMatter:   'Client - Insurance',\n  NewLead:                 'New Lead',\n  InternalTeam:            'Internal Team',\n  MeetingRequest:          'Meeting Request',\n  VendorSoftware:          'Vendor',\n  Invoice:                 'Invoice',\n  Newsletter:              'Newsletter',\n  ProfessionalDevelopment: 'Professional Development',\n  SalesPitch:              'Sales Pitch',\n  SuspiciousFinancial:     'Suspicious',\n  Notifications:           'Notifications',\n  Events:                  'Events',\n  FYI:                     'FYI',\n  Spam:                    'Spam'\n};\nconst outlookCategory = CATEGORY_MAP[parsed.category] || 'FYI';\n\n// --- 4.  Build the categories arrays we'll write back to the message ---\n// Existing categories minus any prior run of our own labels (so re-runs\n// don't accumulate duplicates), plus the freshly-assigned AI label.\nconst OUR_LABELS = new Set([\n  ...Object.values(CATEGORY_MAP),\n  'AI-Processed'\n]);\nconst cleanExisting = (meta.existingCategories || []).filter(c => !OUR_LABELS.has(c));\n\nconst categoriesWithLabel     = [...cleanExisting, outlookCategory];\nconst categoriesWithProcessed = [...categoriesWithLabel, 'AI-Processed'];\n\n// --- 5.  Routing decisions ---\nconst shouldFlag = (\n  parsed.urgency === 'today' ||\n  parsed.category === 'IRSNotice' ||\n  parsed.category === 'SuspiciousFinancial' ||\n  parsed.importance === 'high'\n);\nconst hasDraft = !!(\n  parsed.draft_reply &&\n  typeof parsed.draft_reply === 'string' &&\n  parsed.draft_reply.trim().length > 0\n);\nconst isSpam = parsed.category === 'Spam';\n\nreturn [\n  {\n    json: {\n      // Original email passthrough\n      emailId: meta.emailId,\n      conversationId: meta.conversationId,\n      subject: meta.subject,\n      fromAddress: meta.fromAddress,\n      fromName: meta.fromName,\n      receivedDateTime: meta.receivedDateTime,\n      webLink: meta.webLink,\n      hasAttachments: meta.hasAttachments,\n      // AI classification\n      aiCategory: parsed.category,\n      outlookCategory,\n      importance: parsed.importance,\n      urgency: parsed.urgency,\n      confidence: parsed.confidence,\n      needsHumanReview: parsed.needs_human_review,\n      summary: parsed.summary,\n      draftReply: parsed.draft_reply,\n      flags: parsed.flags || [],\n      // Computed routing\n      categoriesWithLabel,\n      categoriesWithProcessed,\n      shouldFlag,\n      hasDraft,\n      isSpam\n    }\n  }\n];\n"
+      },
+      "id": "11111111-0005-0005-0005-000000000005",
+      "name": "Parse AI Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 320]
+    },
+    {
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "// Parallel sidecar: write a structured line to the n8n execution log\n// for every classified email. Does not block routing.\nconst it = $input.first().json;\nconst stamp = new Date().toISOString();\nconsole.log(`[Franklin AI Organizer] ${stamp}`);\nconsole.log(`  From:        ${it.fromAddress}`);\nconsole.log(`  Subject:     ${it.subject}`);\nconsole.log(`  AI Category: ${it.aiCategory} (${it.confidence} confidence)`);\nconsole.log(`  Outlook Tag: ${it.outlookCategory}`);\nconsole.log(`  Importance:  ${it.importance}`);\nconsole.log(`  Urgency:     ${it.urgency}`);\nconsole.log(`  Summary:     ${it.summary}`);\nconsole.log(`  Flag?:       ${it.shouldFlag}`);\nconsole.log(`  Draft?:      ${it.hasDraft}`);\nconsole.log(`  Junk?:       ${it.isSpam}`);\nconsole.log(`  Review?:     ${it.needsHumanReview}`);\nreturn $input.all();\n"
+      },
+      "id": "11111111-0006-0006-0006-000000000006",
+      "name": "Log Action",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1080, 560]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "update",
+        "messageId": "={{ $json.emailId }}",
+        "updateFields": {
+          "categories": "={{ $json.categoriesWithLabel }}"
+        }
+      },
+      "id": "11111111-0007-0007-0007-000000000007",
+      "name": "Apply Outlook Category",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [1300, 320],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "should-flag",
+              "leftValue": "={{ $json.shouldFlag }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-0008-0008-0008-000000000008",
+      "name": "Should Flag?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1520, 320]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "update",
+        "messageId": "={{ $json.emailId }}",
+        "updateFields": {
+          "flag": "flagged"
+        }
+      },
+      "id": "11111111-0009-0009-0009-000000000009",
+      "name": "Flag for Follow-up",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [1740, 200],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "has-draft",
+              "leftValue": "={{ $json.hasDraft }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-000A-000A-000A-00000000000A",
+      "name": "Has Draft Reply?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1960, 320]
+    },
+    {
+      "parameters": {
+        "resource": "draft",
+        "operation": "create",
+        "subject": "=Re: {{ $json.subject }}",
+        "bodyContent": "={{ $json.draftReply }}",
+        "additionalFields": {
+          "bodyContentType": "Text",
+          "toRecipients": "={{ $json.fromAddress }}"
+        }
+      },
+      "id": "11111111-000B-000B-000B-00000000000B",
+      "name": "Create Draft Reply",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [2180, 200],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "is-spam",
+              "leftValue": "={{ $json.isSpam }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "11111111-000C-000C-000C-00000000000C",
+      "name": "Is Spam?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [2400, 320]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "move",
+        "messageId": "={{ $json.emailId }}",
+        "folderId": "junkemail"
+      },
+      "id": "11111111-000D-000D-000D-00000000000D",
+      "name": "Move to Junk",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [2620, 200],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "update",
+        "messageId": "={{ $json.emailId }}",
+        "updateFields": {
+          "categories": "={{ $json.categoriesWithProcessed }}"
+        }
+      },
+      "id": "11111111-000E-000E-000E-00000000000E",
+      "name": "Tag as AI-Processed",
+      "type": "n8n-nodes-base.microsoftOutlook",
+      "typeVersion": 2,
+      "position": [2840, 320],
+      "credentials": {
+        "microsoftOutlookOAuth2Api": {
+          "id": "REPLACE_WITH_OUTLOOK_CREDENTIAL_ID",
+          "name": "Franklin Outlook Account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Watch Outlook Inbox": {
+      "main": [
+        [
+          {
+            "node": "Skip Already Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Skip Already Processed": {
+      "main": [
+        [
+          {
+            "node": "Build Claude Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "Build Claude Prompt": {
+      "main": [
+        [
+          {
+            "node": "Classify with Claude",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify with Claude": {
+      "main": [
+        [
+          {
+            "node": "Parse AI Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse AI Response": {
+      "main": [
+        [
+          {
+            "node": "Apply Outlook Category",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Log Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Apply Outlook Category": {
+      "main": [
+        [
+          {
+            "node": "Should Flag?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Should Flag?": {
+      "main": [
+        [
+          {
+            "node": "Flag for Follow-up",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Has Draft Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Flag for Follow-up": {
+      "main": [
+        [
+          {
+            "node": "Has Draft Reply?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Draft Reply?": {
+      "main": [
+        [
+          {
+            "node": "Create Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Is Spam?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Is Spam?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Spam?": {
+      "main": [
+        [
+          {
+            "node": "Move to Junk",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Tag as AI-Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Move to Junk": {
+      "main": [
+        [
+          {
+            "node": "Tag as AI-Processed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "tags": [
+    {
+      "name": "Franklin Tax",
+      "createdAt": "2026-05-12T00:00:00.000Z"
+    }
+  ],
+  "meta": {
+    "instanceId": "franklin-tax-email-organizer-v2"
+  }
+}
